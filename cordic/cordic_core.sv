@@ -1,141 +1,98 @@
-// Iterative rotation-mode CORDIC core.
-//
-// Rotates (x_in, y_in) by angle z_in and scales the result by K, driving z
-// toward zero over CORDIC_N_ITER cycles, one iteration per clock, with done
-// pulsed once the result is valid. Quadrant range reduction to a residual in
-// [0, pi/2) happens in the NCO/mixer wrappers that instantiate this core,
-// not here. Reference model: cordic/reference/ddc_reference.py,
-// cordic_rotate().
+// CORDIC: rotates the point (x_in, y_in) by the angle z_in over 16 clocks
+// The result comes out 1.647 times bigger than the input
+module cordic_core(clk, reset, start, x_in, y_in, z_in, busy, done, x_out, y_out);
+	input logic clk, reset;
+	input logic start; // Load the inputs and begin rotating
+	input logic signed [17:0] x_in, y_in;
+	input logic signed [16:0] z_in; // -90 to +90 degrees, 2^17 is a full circle, positive is counterclockwise
+	output logic busy; // High while rotating
+	output logic done; // High for one clock when x_out and y_out are ready
+	output logic signed [17:0] x_out, y_out;
+	enum {IDLE, RUN, DONE} ps, ns;
+	logic signed [17:0] x, y;
+	logic signed [16:0] z; // Angle left to rotate
+	logic [3:0] step; // Which of the 16 steps is running
+	logic [16:0] atan; // Angle turned on this step
+	logic signed [18:0] x_sum, y_sum; // One extra bit so the add can't overflow
+	logic signed [17:0] x_next, y_next;
 
-`timescale 1ns/1ps
-`include "cordic_atan_table.svh"
+	// State register w/synchronous reset
+	always_ff @(posedge clk)
+		if (reset)
+			ps <= IDLE;
+		else
+			ps <= ns;
+	// Next state logic
+	always_comb begin
+		case(ps)
+			IDLE: ns = start ? RUN : IDLE;
+			RUN: ns = (step == 15) ? DONE : RUN;
+			DONE: ns = IDLE;
+			default: ns = IDLE;
+		endcase
+	end
+	assign busy = (ps == RUN);
+	assign done = (ps == DONE);
 
-module cordic_core #(
-    parameter int WIDTH = 18   // datapath width for x and y
-) (
-    input  logic                             clk,
-    input  logic                             rst_n,
+	// atan(2^-step) in angle units
+	always_comb begin
+		case(step)
+			0: atan = 16384;
+			1: atan = 9672;
+			2: atan = 5110;
+			3: atan = 2594;
+			4: atan = 1302;
+			5: atan = 652;
+			6: atan = 326;
+			7: atan = 163;
+			8: atan = 81;
+			9: atan = 41;
+			10: atan = 20;
+			11: atan = 10;
+			12: atan = 5;
+			13: atan = 3;
+			default: atan = 1;
+		endcase
+	end
 
-    input  logic                             start,
-    input  logic signed [WIDTH-1:0]          x_in,
-    input  logic signed [WIDTH-1:0]          y_in,
-    // Signed, in units of one full circle = 2**CORDIC_ANG_BITS. Positive
-    // rotates counter-clockwise; seed negative to rotate the other way.
-    input  logic signed [`CORDIC_ANG_BITS-1:0] z_in,
+	// Turn toward zero angle left: counterclockwise if z is positive, clockwise if negative
+	always_comb begin
+		if (z >= 0) begin
+			x_sum = x - (y >>> step);
+			y_sum = y + (x >>> step);
+		end else begin
+			x_sum = x + (y >>> step);
+			y_sum = y - (x >>> step);
+		end
+	end
 
-    output logic                             busy,
-    output logic                             done,
-    output logic signed [WIDTH-1:0]          x_out,
-    output logic signed [WIDTH-1:0]          y_out,
-    output logic signed [`CORDIC_ANG_BITS-1:0] z_out
-);
+	// stop sums at 18 bit max and min instead of letting them wrap around
+	always_comb begin
+		if (x_sum > 131071) x_next = 131071;
+		else if (x_sum < -131072) x_next = -131072;
+		else x_next = x_sum[17:0];
+		if (y_sum > 131071) y_next = 131071;
+		else if (y_sum < -131072) y_next = -131072;
+		else y_next = y_sum[17:0];
+	end
 
-    localparam int IterBits = $clog2(`CORDIC_N_ITER);
-    localparam logic [IterBits-1:0] LastIter = IterBits'(`CORDIC_N_ITER - 1);
-
-    typedef enum logic [1:0] {IDLE, RUN, DONE} state_t;
-    state_t state;
-
-    logic [IterBits-1:0]              iter;
-    logic signed [WIDTH-1:0]          x_reg, y_reg;
-    logic signed [`CORDIC_ANG_BITS-1:0] z_reg;
-
-    // Saturating add/sub to a WIDTH-bit signed range, matching sat() in the
-    // reference model. Both operands are sign-extended by one guard bit
-    // before combining, so the intermediate result is always exact.
-    function automatic logic signed [WIDTH-1:0] sat_add(
-        input logic signed [WIDTH-1:0] a,
-        input logic signed [WIDTH-1:0] b
-    );
-        logic signed [WIDTH:0] sum;
-        logic signed [WIDTH:0] max_val, min_val;
-        sum     = {a[WIDTH-1], a} + {b[WIDTH-1], b};
-        max_val = ((WIDTH+1)'(1) <<< (WIDTH-1)) - (WIDTH+1)'(1);
-        min_val = -((WIDTH+1)'(1) <<< (WIDTH-1));
-        if (sum > max_val)      sat_add = max_val[WIDTH-1:0];
-        else if (sum < min_val) sat_add = min_val[WIDTH-1:0];
-        else                    sat_add = sum[WIDTH-1:0];
-    endfunction
-
-    function automatic logic signed [WIDTH-1:0] sat_sub(
-        input logic signed [WIDTH-1:0] a,
-        input logic signed [WIDTH-1:0] b
-    );
-        logic signed [WIDTH:0] diff;
-        logic signed [WIDTH:0] max_val, min_val;
-        diff    = {a[WIDTH-1], a} - {b[WIDTH-1], b};
-        max_val = ((WIDTH+1)'(1) <<< (WIDTH-1)) - (WIDTH+1)'(1);
-        min_val = -((WIDTH+1)'(1) <<< (WIDTH-1));
-        if (diff > max_val)      sat_sub = max_val[WIDTH-1:0];
-        else if (diff < min_val) sat_sub = min_val[WIDTH-1:0];
-        else                     sat_sub = diff[WIDTH-1:0];
-    endfunction
-
-    // Next-state combinational logic for one CORDIC iteration. z's sign bit
-    // selects the rotation direction. z itself is never saturated: its
-    // magnitude stays within CORDIC_ANG_BITS by construction for any input
-    // the upstream range reduction can produce.
-    logic                             sign_neg;
-    logic signed [WIDTH-1:0]          x_shift, y_shift;
-    logic signed [WIDTH-1:0]          x_next, y_next;
-    logic signed [`CORDIC_ANG_BITS-1:0] z_next;
-
-    assign sign_neg = z_reg[`CORDIC_ANG_BITS-1];
-    assign x_shift  = x_reg >>> iter;
-    assign y_shift  = y_reg >>> iter;
-
-    always_comb begin
-        if (!sign_neg) begin
-            x_next = sat_sub(x_reg, y_shift);
-            y_next = sat_add(y_reg, x_shift);
-            z_next = z_reg - CORDIC_ATAN_TABLE[iter];
-        end else begin
-            x_next = sat_add(x_reg, y_shift);
-            y_next = sat_sub(y_reg, x_shift);
-            z_next = z_reg + CORDIC_ATAN_TABLE[iter];
-        end
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            state <= IDLE;
-            iter  <= '0;
-            x_reg <= '0;
-            y_reg <= '0;
-            z_reg <= '0;
-        end else begin
-            case (state)
-                IDLE: begin
-                    if (start) begin
-                        x_reg <= x_in;
-                        y_reg <= y_in;
-                        z_reg <= z_in;
-                        iter  <= '0;
-                        state <= RUN;
-                    end
-                end
-                RUN: begin
-                    x_reg <= x_next;
-                    y_reg <= y_next;
-                    z_reg <= z_next;
-                    if (iter == LastIter) begin
-                        state <= DONE;
-                    end else begin
-                        iter <= iter + 1'b1;
-                    end
-                end
-                DONE: begin
-                    state <= IDLE;
-                end
-                default: state <= IDLE;
-            endcase
-        end
-    end
-
-    assign busy  = (state == RUN);
-    assign done  = (state == DONE);
-    assign x_out = x_reg;
-    assign y_out = y_reg;
-    assign z_out = z_reg;
-
+	always_ff @(posedge clk) begin
+		if (ps == IDLE & start) begin
+			x <= x_in;
+			y <= y_in;
+			z <= z_in;
+			step <= 0;
+		end
+		if (ps == RUN) begin
+			x <= x_next;
+			y <= y_next;
+			if (z >= 0)
+				z <= z - atan;
+			else
+				z <= z + atan;
+			step <= step + 1'b1;
+		end
+	end
+	assign x_out = x;
+	assign y_out = y;
 endmodule

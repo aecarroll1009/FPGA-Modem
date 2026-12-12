@@ -1,193 +1,173 @@
-# FPGA SDR Modem
+# FPGA Modem
 
-An SDR front end built around a folded CORDIC, targeting a DE1-SoC and a TinyTapeout shuttle.
+A DBPSK voice link with the receiver in SystemVerilog on a DE1-SoC. A PC compresses a short
+voice recording, frames it, and modulates it onto a 10.7 kHz audio carrier at 1500 baud. The
+modulated audio is played into the board's Mic In jack. The FPGA down-converts it with a CORDIC
+mixer, recovers symbol timing, detects the bits differentially, deframes the payload into
+on-chip RAM, and plays the decoded voice out Line Out. A VGA display plots the received signal
+at three points in the chain.
 
-## Architecture
+## How it works
 
-RX is a digital down-converter: a rotation-mode CORDIC fuses the NCO and mixer, followed by
-a decimating FIR. TX mirrors it — an interpolating filter feeds the same CORDIC as an
-up-converter. `mixer_fused.sv` takes a `downconvert` port sampled per sample, so one
-instance serves both directions. On the DE1-SoC the IQ lands in a FIFO the board's ARM
-cores drain over the lightweight FPGA bridge and send as UDP, which GNU Radio reads live.
+```mermaid
+flowchart LR
+    subgraph pc["PC"]
+        rec["voice.wav"] --> mf["make_frame.py<br/>4 kHz mu-law + header"]
+        mf --> mod["dbpsk_mod.py<br/>DBPSK, 1500 baud, 10.7 kHz"]
+    end
+    mod -- "frame.wav into Mic In" --> codec
+    subgraph fpga["DE1-SoC"]
+        codec["audio_codec<br/>48 kS/s"] --> sa["sample_adapter<br/>gain, 24 to 16 bit"]
+        sa --> rx["rx_top<br/>CORDIC mixer, 32-tap average, decimate by 8"]
+        rx --> st["symbol_timing<br/>1 of 4 samples"]
+        st --> dd["diff_detector"]
+        dd --> df["deframer"]
+        df --> ram[("audio_ram<br/>16K x 8")]
+        ram --> ap["audio_player<br/>mu-law to PCM"]
+        ap --> out["Line Out"]
+        sa -. "input" .-> dm["display_mux"]
+        st -. "symbols" .-> dm
+        dd -. "detector" .-> dm
+        dm --> vga["plotter + VGA_framebuffer"]
+    end
+```
 
-![RX/TX CORDIC datapath](docs/ddc_duc_datapath.svg)
-
-| block | file | detail |
+| Stage | File | What it does |
 |---|---|---|
-| CORDIC, fused NCO + mixer | `cordic/` | 16 iterations, ±θ per `downconvert`, no DSP blocks |
-| Decimating FIR | `rx/fir_decimate.sv` | 63 taps, ÷8, 20 kHz cutoff, 68.7 dB stopband, symmetry-folded to 32 MACs |
-| Interpolating FIR | `rx/fir_interpolate.sv` | 63 taps, ×8, polyphase |
-| ADC | `de1soc/ltc2308_ctrl.sv` | LTC2308 SPI master, 400 kS/s |
-| IQ egress | `de1soc/iq_avalon_fifo.sv` | Avalon-MM FIFO, tuning and rate registers |
-| HPS | `hps/iq_streamd.c` | drains the FIFO, sends UDP, `docs/iq_format.md` |
-| Host | `host/` | live viewer `rx_qpsk.grc`, capture with `iq_udp.py` |
+| Codec | `Audio/` | WM8731 setup over I2C, Mic In with +20 dB boost, 48 kS/s. `clock_generator.v` makes a 12.288 MHz `AUD_XCK` from `CLOCK2_50`. |
+| Sample adapter | `RX/sample_adapter.sv` | Takes the left channel, applies a gain of 1 to 8 from `SW[3:2]`, and clamps to 16 bits. |
+| Mixer | `CORDIC/mixer_core.sv`, `cordic_core.sv` | A 24-bit phase accumulator steps the angle each sample. A quadrant swap plus a 16-step iterative CORDIC rotates the sample back by that angle, so the NCO and mixer are one block. 18 clocks per sample at 50 MHz. |
+| Filter | `FIR/FIR_filter.sv` | A 32-sample moving average on I and Q. 32 samples is one symbol at 48 kS/s and 1500 baud, so it acts as a matched filter for the rectangular pulses. |
+| Decimator | `FIR/decimate.sv` | Keeps every 8th sample, 48 kS/s to 6 kS/s, which is 4 samples per symbol. |
+| Symbol timing | `RX/symbol_timing.sv` | Keeps 1 of every 4 samples. It compares the power of the samples on either side of the kept one, and after 16 net votes one way it moves the pick by one sample. |
+| Detector | `RX/diff_detector.sv` | The bit is the sign of `I*I' + Q*Q'` against the previous symbol, so no carrier phase lock is needed. |
+| Deframer | `RX/deframer.sv` | Hunts for the sync word, reads the length, and writes payload bytes to RAM. |
+| Payload RAM | `Memory/audio_ram.v` | 16384 x 8 single-port RAM, readable over JTAG with the In-System Memory Content Editor (instance `AUD`). |
+| Player | `Audio/audio_player.sv` | Expands each mu-law byte to 16-bit PCM and writes it 12 times, playing 4 kHz audio at 48 kS/s. |
+| Display | `VGA/` | 640 x 480, 1-bit framebuffer. A scope trace of the input, or I/Q plots of the symbols and the detector output. |
 
-## Status
+Differential detection tolerates a carrier offset as long as the phase drift per symbol stays
+well under 90 degrees, which is 375 Hz at 1500 baud. On the board, a transmitter at 10.5 kHz
+still decoded against the receiver's 10.7 kHz LO.
 
-RTL is complete and verified bit-exact against a numpy reference model. The DE1-SoC build
-closes timing and produces a programmable `.sof`: it digitises CH0, down-converts, and hands
-IQ to the HPS, with a self-test mode that checks the whole path without an analog input.
-The host picks the LO and the sample rate through the FIFO's registers.
+### Frame format
 
-**Nothing has run on hardware** — there is no board on hand, and the HPS side has never
-booted. Still missing: an analog front end (bias and anti-alias filter), a TX output device,
-and carrier/timing recovery.
+Built by `PC/make_frame.py` and parsed by `RX/deframer.sv`. Bytes are sent most significant bit
+first.
 
-## Rate budget
-
-The converter sets the rate. The LTC2308 runs at 400 kS/s rather than its 500 kS/s ceiling,
-which only closes against the typical conversion time, not the guaranteed 1.6 µs maximum.
-The CORDIC is iterative, so the mixer takes 19 clocks per sample (`./rx/run_throughput.sh`).
-
-| | rate | budget |
+| Field | Size | Contents |
 |---|---|---|
-| Input | 400 kS/s | 19 clocks each → **7.6 MHz minimum clock** |
-| Mixer tap | 400 kS/s | 200 kHz of spectrum, 1.6 MB/s to the host |
-| FIR tap (÷8) | 50 kS/s | 152 clocks per IQ pair, 32 used by the folded MACs |
+| Preamble | 32 bytes | `0xFF`. With DBPSK every symbol flips phase, which gives the symbol timing loop something to lock to. |
+| Sync word | 4 bytes | `1A CF FC 1D` |
+| Length | 2 bytes | Payload length in bytes, high byte first, at most 16383 |
+| Payload | length bytes | 4 kHz, 8-bit G.711 mu-law audio, up to about 4.1 s |
+| Tail | 4 bytes | `0x00`, flushes the last bits through the filters |
 
-`CTRL[0]` picks the tap at run time; full rate is the default. Either way the gigabit link
-is under 2% used — the converter is the ceiling, not the wire.
+At 1500 baud a full 16383-byte payload takes about 88 s to send.
 
-## Synthesis
+## Running it
 
-```
-powershell -File syn/run_syn.ps1 [-Top rx_top|tx_top|tt_um_cordic_ddc|DE1_SoC]
-```
+### Make a transmission
 
-`syn/build.tcl` generates the project rather than checking it in. The first three tops
-false-path their I/O to measure logic only; `DE1_SoC` is pinned out, constrains the ADC
-interface from datasheet timing, generates the Platform Designer system from
-`syn/soc_system.tcl` first, and produces the `.sof`.
-
-Cyclone V 5CSEMA5F31C6, Quartus Lite 17.0, 50 MHz constraint, slow 1100 mV 85 °C:
-
-| | `rx_top` | `tx_top` | `tt_um_cordic_ddc` | `DE1_SoC` |
-|---|---|---|---|---|
-| Fmax | 76.22 MHz | 97.22 MHz | 115.58 MHz | 79.03 MHz |
-| Setup / hold | +6.880 / +0.226 ns | +9.714 / +0.221 ns | +11.348 / +0.204 ns | +4.698 / +0.221 ns |
-| Logic | 395 ALMs | 493 ALMs | 250 ALMs | 1,125 ALMs |
-| Registers | 392 | 836 | 247 | 1,122 |
-| DSP | 2 | 2 | 0 | 2 |
-| Block memory | 8,704 bits | 0 | 0 | 140,032 bits |
-
-Zero negative slack on every build. The two DSP blocks are the filter's multiplier per
-rail; the CORDIC uses none. `DE1_SoC` includes the HPS, and most of its memory is the
-4096-word IQ FIFO. Its critical path is still the ADC read — `ADC_DOUT` to the sample
-register has +4.698 ns against +7.347 inside the FIR. Tightest in the whole design is
-+1.730 ns inside the HPS's DDR3 PHY, which is hard IP. Every top raises Quartus's
-unassigned-pin critical warning: the first three are unpinned by design, and `DE1_SoC`'s
-two are HPS pins Quartus places from the hard block.
-
-## HPS bring-up
-
-The gigabit PHY hangs off the ARM cores, not the fabric, so Ethernet means running Linux.
-`syn/soc_system.tcl` builds the Platform Designer system — the HPS, its lightweight bridge,
-and an Avalon master wired to the FIFO — and `syn/build.tcl` generates it before synthesis.
-
-1. Write Terasic's prebuilt DE1-SoC Linux image to an SD card and boot it.
-2. `quartus_cpf -c syn/output/DE1_SoC.sof soc.rbf`, copy it over, `dd if=soc.rbf of=/dev/fpga0`.
-3. `make -C hps`, copy `iq_streamd` over, and run it as root:
-   `./iq_streamd --host <pc-address> --lo-hz 85000`
-4. On the PC, open `host/rx_qpsk.grc`.
-
-**Never booted.** Three things to settle against real hardware first:
-
-- The FPGA image and the SD card's preloader must agree on the HPS configuration. The safe
-  path is rebuilding the preloader from `hps_isw_handoff/` with the SoC EDS, which is not
-  installed here; the assumption is that Terasic's stock image matches.
-- The DDR3 settings in `syn/soc_system.tcl` are the board's published geometry (1 GB,
-  32-bit, 400 MHz) applied over a generic JEDEC preset, not Terasic's GHRD values.
-- `HPS_DDR3_RZQ` has no explicit location, so Quartus chose one. Worth checking against
-  Terasic's reference pinout before trusting OCT calibration.
-
-## Board bring-up
-
-`SW[0]` picks the mode; both fill the FIFO the HPS drains.
-
-**Low — self-test.** Plays a 512-sample ROM through `rx_top` and compares all 57 outputs
-against the reference model. `LEDR[1]` alone lit is pass. The ROM is paced by the
-converter's 400 kS/s tick, so the egress path runs at the same rate live capture does. Run
-`iq_streamd --rate decimated`, then:
+Needs Python with numpy and scipy, and GNU Radio 3.10 (for example radioconda) for the
+modulator. The flowgraphs read and write fixed file names in `PC/`, so run them from there.
 
 ```
-python host/iq_udp.py --check-selftest
+cd PC
+python make_frame.py voice.wav -o frame.bin   # any WAV, trimmed to 4.1 s
+python dbpsk_mod.py                           # frame.bin -> frame.wav, 48 kHz mono
 ```
 
-**High — live capture.** The LTC2308 samples CH0 at 400 kS/s; codes map to signed by
-inverting the MSB and left-justifying. The host sets the LO and the tap over the bridge.
-`HEX3:HEX0` shows the drop count and the FIFO level.
+`dbpsk_demod.py` is a software version of the same receive chain. It turns `frame.wav` into
+`rx_bits.bin`, and `read_frame.py` turns that back into audio and compares it with the sent frame:
 
 ```
-python host/iq_udp.py --out build/capture.cf32 --seconds 5
+python dbpsk_demod.py
+python read_frame.py rx_bits.bin --expect frame.bin
 ```
 
-| LED | |
+The `.grc` files open in GNU Radio Companion.
+
+### Build and program the board
+
+Open `DE1_SoC.qpf` in Quartus Prime Lite 17.0, compile, and program with
+`ProgramTheDE1_SoC.cdf`, or from the command line:
+
+```
+quartus_sh --flow compile DE1_SoC
+quartus_pgm -c "DE-SoC [USB-1]" ProgramTheDE1_SoC.cdf
+```
+
+### Receive
+
+1. Connect the PC's audio output to Mic In and a speaker to Line Out.
+2. Press `KEY[3]` to arm the receiver. The HEX displays read `SEArCH`.
+3. Play `frame.wav`. Set `SW[3:2]` so the level bar on `LEDR[7:0]` is high without lighting
+   `LEDR[8]`. The display reads `rECEI` once the sync word is found and `donE` when the
+   payload is in RAM.
+4. Press `KEY[2]` to play the received audio out Line Out.
+
+| Control | Function |
 |---|---|
-| `LEDR[0]`/`[1]`/`[2]` | self-test done / pass / fail |
-| `LEDR[3]` | `rx_top` egress overflow |
-| `LEDR[4]` | IQ pair dropped before the HPS |
-| `LEDR[5]` | ADC sample arrived before the last was taken |
-| `LEDR[6]` | live mode |
-| `LEDR[7]` | the host has enabled streaming |
-| `LEDR[9]` | heartbeat |
+| `KEY[0]` | Reset |
+| `KEY[2]` | Play the received payload, ignored until a frame is done |
+| `KEY[3]` | Arm the deframer to search for a new frame |
+| `SW[1:0]` | VGA view: 0 input scope, 1 symbol I/Q, 2 detector output I/Q, 3 detector I scope |
+| `SW[3:2]` | Input gain: 1, 2, 4, or 8 |
+| `SW[9]` | Clear the screen, keeping the axes |
+| `HEX5`-`HEX0` | Receiver state: `IdLE`, `SEArCH`, `rECEI`, `donE` |
+| `LEDR[7:0]` | Input level, 6 dB per LED |
+| `LEDR[8]` | Input clipping |
+| `LEDR[9]` | Codec is delivering 47 to 49 kS/s |
 
-`de1soc/run_sim_de1soc.sh` runs three testbenches against `de1soc_core`: self-test, a
-negative instance at a wrong `PHASE_INC` where every output must mismatch, and a live-ADC
-test that drives a simulated LTC2308 and drains the FIFO over Avalon the way the daemon
-does. `DE1_SoC.sv` above it is structural, so the unsimulatable HPS costs no coverage.
-`de1soc/gen_selftest_rom.py` regenerates the vectors after a config change.
+Over JTAG, the In-System Sources and Probes instance `RATE` reports the measured codec sample
+rate, and the In-System Memory Content Editor instance `AUD` reads the received payload.
 
-**Board revision.** The bundled DE1-SoC manual (2014) documents an **AD7928** on those four
-pins, with `AJ4` as chip-select rather than CONVST; later revisions carry the LTC2308 this
-targets. Pin locations match either way and the converter is one module, but check it
-against a physical board.
+## Simulation
 
-## TinyTapeout
-
-The NCO + fused mixer target a shuttle; `tt/tt_um_cordic_ddc.sv` is the wrapper. The FIR
-stays off-chip — its 63-tap delay line is larger than the rest of the design.
-
-**In progress, not submitted.** RTL and verification are done; packaging (cocotb tests,
-`info.yaml`, an OpenLane2 run for the tile count) is not.
-
-TinyTapeout gives 24 pins against the core's 65 input and 36 output bits, so the interface
-is byte-serial: 3 config bytes, 4 in, 5 out. Byte traffic overlaps the CORDIC's 19-clock
-rotation, costing 22 clocks per sample — 2.27 MS/s at 50 MHz.
-
-## Verification
+Testbenches sit next to the modules they test, as `<module>_tb.sv`. The receive chain, audio,
+IO, framebuffer, and screen clear benches check their own results, and `run_tb.sh` runs them
+with Icarus Verilog:
 
 ```
-./run_all.sh              # 44 model tests, 13 RTL testbenches, host and HPS software
-./run_all.sh --with-ber   # plus the QPSK BER sweep
+./run_tb.sh             # all of them
+./run_tb.sh deframer    # one
 ```
 
-`host/iq_udp.py --self-check` and `make -C hps check` run the software side alone: the
-daemon is built against a model of the Avalon slave and its datagrams decoded.
+The `display_mux`, `line_drawer`, `plotter`, and `rate_meter` benches are for viewing waveforms.
 
-CI runs the same list on every push. Needs verilator, python3, numpy, and a C compiler.
+`DE1_SoC_tb.sv` simulates the whole board: it drives a short DBPSK frame into the codec's
+serial interface, checks the HEX states, the bytes written to RAM, the VGA writes, the
+level meter, and the samples played out Line Out. Run it in ModelSim:
 
-`cordic/reference/ddc_reference.py` is the authority: `ddc_ideal()` is float64,
-`DDC.run()` is bit-exact fixed point that the RTL must match. `--emit-vectors` writes
-`$readmemh` hex and a `ddc_params.svh` that parameterises the RTL from the same numbers.
+```
+vsim -do DE1_SoC.do
+```
 
-| | SNR | SFDR | ENOB |
-|---|---|---|---|
-| NCO alone | 73.9 dB | 85.8 dB | — |
-| DDC (fused mixer) | 69.0 dB | 84.0 dB | 11.17 |
+## Resources
 
-Checks pair with cases that must fail, since nothing else catches a direction bit that is
-wired but ignored: up-convert scores 74.2 dB against the analytic rotation and −3.0 dB
-against the down-convert reference. `rx/run_sim_ddc.sh` runs 24576 samples down, up, and
-alternating, driving the direction pin wrong mid-rotation.
+Quartus Prime Lite 17.0, Cyclone V 5CSEMA5F31C6, slow 1100 mV 85 C model:
 
-### BER
+| | |
+|---|---|
+| Logic | 1,382 ALMs (4%) |
+| Registers | 2,353 |
+| Block memory | 446,848 bits (11%), mostly the 307,200-bit framebuffer and the 131,072-bit payload RAM |
+| DSP blocks | 4 |
+| PLLs | 1, for the codec clock |
+| `CLOCK_50` Fmax | 83.31 MHz, +7.997 ns setup slack at 50 MHz |
 
-`sim/ber_awgn.py` closes the loop: QPSK → `tx_stage()` → AWGN/CFO/timing channel →
-`run()` → slicer → BER.
+## Layout
 
-![BER vs Eb/N0](docs/ber_curve.svg)
-
-The curve sits ~7 dB right of theory (1.07e-3 at 14 dB, theory 6.8 dB), from holding symbols
-as an unshaped rectangular pulse instead of a matched filter. At 20 dB, a half-symbol timing
-offset costs 6.8e-2, while any nonzero carrier offset drives BER to 0.5 — the case for the
-carrier recovery the chain lacks.
+```
+DE1_SoC.sv          top level
+rx_top.sv           mixer, filters, and decimator
+Audio/              codec interface, configuration, clock, and audio_player
+CORDIC/             cordic_core and mixer_core
+FIR/                moving average and decimator
+RX/                 sample_adapter, symbol_timing, diff_detector, deframer
+Memory/             payload RAM and its port mux
+IO/                 HEX status, level meter, rate meter, key synchronizers
+VGA/                framebuffer, line drawer, plotter, display_mux
+PC/                 framing, GNU Radio modulator and demodulator
+```
