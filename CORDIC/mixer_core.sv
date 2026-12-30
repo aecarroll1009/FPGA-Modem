@@ -10,7 +10,7 @@ module mixer_core(clk, reset, phase_inc, in_valid, in_ready, xi, xq, out_valid, 
 	logic [23:0] theta; // 2^24 is a full circle
 	logic [1:0] quadrant;
 	logic [14:0] residual;
-	logic signed [15:0] ri, rq;
+	logic signed [16:0] ri, rq; // One extra bit so negating -32768 can't overflow
 	logic signed [17:0] x_out, y_out;
 	logic accept, busy, done;
 
@@ -39,7 +39,7 @@ module mixer_core(clk, reset, phase_inc, in_valid, in_ready, xi, xq, out_valid, 
 	end
 
 	// Rotate back by the rest with the CORDIC, inputs doubled to leave room for its 1.647x growth
-	cordic_core cordic (.clk, .reset, .start(accept), .x_in({ri[15], ri, 1'b0}), .y_in({rq[15], rq, 1'b0}),
+	cordic_core cordic (.clk, .reset, .start(accept), .x_in({ri, 1'b0}), .y_in({rq, 1'b0}),
 		.z_in(17'd0 - {2'b00, residual}), .busy, .done, .x_out, .y_out);
 
 	// Undo the doubling
