@@ -8,7 +8,7 @@ module cordic_core(clk, reset, start, x_in, y_in, z_in, busy, done, x_out, y_out
 	output logic busy; // High while rotating
 	output logic done; // High for one clock when x_out and y_out are ready
 	output logic signed [17:0] x_out, y_out;
-	enum {IDLE, RUN, DONE} ps, ns;
+	enum logic [1:0] {IDLE, RUN, DONE} ps, ns;
 	logic signed [17:0] x, y;
 	logic signed [16:0] z; // Angle left to rotate
 	logic [3:0] step; // Which of the 16 steps is running
@@ -25,8 +25,10 @@ module cordic_core(clk, reset, start, x_in, y_in, z_in, busy, done, x_out, y_out
 	// Next state logic
 	always_comb begin
 		case(ps)
-			IDLE: ns = start ? RUN : IDLE;
-			RUN: ns = (step == 15) ? DONE : RUN;
+			IDLE: if (start) ns = RUN;
+				else ns = IDLE;
+			RUN: if (step == 15) ns = DONE;
+				else ns = RUN;
 			DONE: ns = IDLE;
 			default: ns = IDLE;
 		endcase

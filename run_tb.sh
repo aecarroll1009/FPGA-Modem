@@ -3,9 +3,9 @@
 #   ./run_tb.sh            runs all of them
 #   ./run_tb.sh deframer   runs just deframer_tb
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 
-tests="$@"
+tests="$*"
 if [ -z "$tests" ]; then
 	tests="sample_adapter cordic_core mixer_core FIR_filter decimate rx_top symbol_timing diff_detector deframer
 		ram_port_mux audio_player userInput level_meter status_display clear_screen counter VGA_framebuffer"

@@ -31,10 +31,13 @@ module symbol_timing(clk, reset, in_valid, in_i, in_q, sym_valid, sym_i, sym_q);
 	assign best01 = (avg1 > new_avg) ? avg1 : new_avg;
 	assign best23 = (avg3 > avg2) ? avg3 : avg2;
 	always_comb begin
-		if (best23 > best01)
-			next_skip = (avg3 > avg2) ? 3'd2 : 3'd5; // One earlier, or two away
-		else
-			next_skip = (avg1 > new_avg) ? 3'd4 : 3'd3; // One later, or stay
+		if (best23 > best01) begin
+			if (avg3 > avg2) next_skip = 3'd2; // Move one earlier
+			else next_skip = 3'd5; // Move two
+		end else begin
+			if (avg1 > new_avg) next_skip = 3'd4; // Move one later
+			else next_skip = 3'd3; // Stay
+		end
 	end
 
 	always_ff @(posedge clk) begin

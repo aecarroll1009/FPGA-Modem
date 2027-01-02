@@ -13,9 +13,18 @@ module cordic_core_tb;
 	always #5 clk = ~clk;
 
 	// Angles to try and the expected answers, 2^17 is a full circle
-	int angle [0:6] = '{0, 10923, 16384, 32768, -10923, -16384, -32768}; // 0, 30, 45, 90, -30, -45, -90 degrees
-	int x_exp [0:6] = '{16468, 14261, 11644, 0, 14261, 11644, 0};
-	int y_exp [0:6] = '{0, 8234, 11644, 16468, -8234, -11644, -16468};
+	int angle [0:6];
+	int x_exp [0:6];
+	int y_exp [0:6];
+	initial begin
+		angle[0] = 0;      x_exp[0] = 16468; y_exp[0] = 0;
+		angle[1] = 10923;  x_exp[1] = 14261; y_exp[1] = 8234; // 30 degrees
+		angle[2] = 16384;  x_exp[2] = 11644; y_exp[2] = 11644; // 45 degrees
+		angle[3] = 32768;  x_exp[3] = 0;     y_exp[3] = 16468; // 90 degrees
+		angle[4] = -10923; x_exp[4] = 14261; y_exp[4] = -8234;
+		angle[5] = -16384; x_exp[5] = 11644; y_exp[5] = -11644;
+		angle[6] = -32768; x_exp[6] = 0;     y_exp[6] = -16468;
+	end
 	int clocks;
 
 	initial begin

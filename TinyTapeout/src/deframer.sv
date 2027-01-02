@@ -23,15 +23,17 @@ module deframer(clk, reset, arm, bit_valid, rx_bit, wr_addr, wr_data, wr_en, len
 	// IDLE: waiting for arm. HUNT: looking for the sync word. LEN: reading the length.
 	// DATA: writing payload bytes. DONE: whole payload is in the RAM
 	enum logic [2:0] {IDLE, HUNT, LEN, DATA, DONE} ps, ns;
-	logic [31:0] sr; // Last 32 bits received, newest at the bottom
+	logic [30:0] sr; // Last 31 bits received, newest at the bottom
 	logic [31:0] next_sr; // sr with rx_bit shifted in
+	logic [13:0] new_length; // Payload length, once the 16th bit of the length arrives
 	logic [3:0] bitcnt; // Bits of the length or of the current byte received so far
 	logic sync_found; // The last 32 bits are the sync word
 	logic len_done; // 16th bit of the length is arriving
 	logic byte_done; // 8th bit of a payload byte is arriving
 	logic last_byte; // The byte being received is the last one
 
-	assign next_sr = {sr[30:0], rx_bit};
+	assign next_sr = {sr, rx_bit};
+	assign new_length = next_sr[13:0];
 	assign sync_found = (ps == HUNT) & bit_valid & (next_sr == 32'h1ACFFC1D);
 	assign len_done = (ps == LEN) & bit_valid & (bitcnt == 4'd15);
 	assign byte_done = (ps == DATA) & bit_valid & (bitcnt == 4'd7);
@@ -47,10 +49,13 @@ module deframer(clk, reset, arm, bit_valid, rx_bit, wr_addr, wr_data, wr_en, len
 	always_comb begin
 		case (ps)
 			IDLE: ns = IDLE;
-			HUNT: ns = sync_found ? LEN : HUNT;
-			LEN: if (len_done) ns = (next_sr[13:0] == 0) ? DONE : DATA;
-				else ns = LEN;
-			DATA: ns = (byte_done & last_byte) ? DONE : DATA;
+			HUNT: if (sync_found) ns = LEN;
+				else ns = HUNT;
+			LEN: if (!len_done) ns = LEN;
+				else if (new_length == 0) ns = DONE;
+				else ns = DATA;
+			DATA: if (byte_done & last_byte) ns = DONE;
+				else ns = DATA;
 			DONE: ns = DONE;
 			default: ns = IDLE;
 		endcase
@@ -81,13 +86,13 @@ module deframer(clk, reset, arm, bit_valid, rx_bit, wr_addr, wr_data, wr_en, len
 				length <= 0;
 				count <= 0;
 			end else if (bit_valid)
-				sr <= next_sr;
+				sr <= next_sr[30:0];
 			if (ns != ps || byte_done)
 				bitcnt <= 0;
 			else if (bit_valid)
 				bitcnt <= bitcnt + 4'd1;
 			if (len_done)
-				length <= next_sr[13:0];
+				length <= new_length;
 			if (byte_done)
 				count <= count + 14'd1;
 		end

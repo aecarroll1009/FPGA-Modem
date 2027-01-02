@@ -46,7 +46,9 @@ module diff_detector_tb;
 
 	// Stops at the 17-bit max and min
 	function int limit(input int x);
-		return x > 65535 ? 65535 : x < -65536 ? -65536 : x;
+		if (x > 65535) return 65535;
+		if (x < -65536) return -65536;
+		return x;
 	endfunction
 
 	int i, q, last_i, last_q;

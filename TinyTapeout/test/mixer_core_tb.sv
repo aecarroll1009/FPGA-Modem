@@ -16,8 +16,19 @@ module mixer_core_tb;
 	int i_want, q_want;
 
 	// Expected answers for an I input of 10000 at 0, -45, -90, ... degrees, 1.647 times bigger than the input
-	int i_exp [0:8] = '{16468, 11644, 0, -11644, -16468, -11644, 0, 11644, 16468};
-	int q_exp [0:8] = '{0, -11644, -16468, -11644, 0, 11644, 16468, 11644, 0};
+	int i_exp [0:8];
+	int q_exp [0:8];
+	initial begin
+		i_exp[0] = 16468;  q_exp[0] = 0;
+		i_exp[1] = 11644;  q_exp[1] = -11644;
+		i_exp[2] = 0;      q_exp[2] = -16468;
+		i_exp[3] = -11644; q_exp[3] = -11644;
+		i_exp[4] = -16468; q_exp[4] = 0;
+		i_exp[5] = -11644; q_exp[5] = 11644;
+		i_exp[6] = 0;      q_exp[6] = 16468;
+		i_exp[7] = 11644;  q_exp[7] = 11644;
+		i_exp[8] = 16468;  q_exp[8] = 0;
+	end
 
 	initial begin
 		repeat (1500) @(posedge clk);
