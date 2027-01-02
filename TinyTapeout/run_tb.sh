@@ -7,8 +7,7 @@ cd "$(dirname "$0")" || exit 1
 
 tests="$*"
 if [ -z "$tests" ]; then
-	tests="cordic_core mixer_core cic_decimate rx_top symbol_timing diff_detector deframer
-		byte_bus tt_um_aecarroll1009_modem"
+	tests="byte_bus mixer_core average_filter symbol_timing diff_detector deframer tt_um_aecarroll1009_modem"
 fi
 
 sim=$(mktemp)

@@ -1,44 +1,41 @@
 `timescale 1ns/1ps
 
-// Runs samples from a file through the receive chain and writes out every stage for check_rtl.py
+// Sends samples from a file into the chip's pins and writes out every stage for check_rtl.py
 module rtl_dump_tb;
-	logic clk = 0, reset = 1, arm = 0, in_valid = 0;
-	logic in_ready, rx_valid, sym_valid, bit_valid, rx_bit, wr_en, done;
-	logic signed [7:0] sample = 0;
-	logic signed [11:0] iq_i, iq_q, sym_i, sym_q;
-	logic [7:0] wr_data;
+	logic clk = 0, rst_n = 0, ena = 1;
+	logic [7:0] ui_in = 0, uio_in = 0;
+	logic [7:0] uo_out, uio_out, uio_oe;
 	integer fin, fout, value;
 	string in_name, out_name;
 
-	rx_top rx (.clk, .reset, .phase_inc(24'h391111), .in_valid, .in_ready, .sample,
-		.out_valid(rx_valid), .iq_i, .iq_q);
-	symbol_timing st (.clk, .reset, .in_valid(rx_valid), .in_i(iq_i), .in_q(iq_q), .sym_valid, .sym_i, .sym_q);
-	diff_detector det (.clk, .reset, .sym_valid, .sym_i, .sym_q, .bit_valid, .rx_bit);
-	deframer defr (.clk, .reset, .arm, .bit_valid, .rx_bit, .wr_addr(), .wr_data, .wr_en, .length(), .done, .state(), .count());
+	tt_um_aecarroll1009_modem dut (.*);
 
 	always #5 clk = ~clk;
 
-	always @(posedge clk) if (!reset) begin
-		if (rx.mix_valid) $fdisplay(fout, "mix %0d %0d", rx.mix_i, rx.mix_q);
-		if (rx_valid) $fdisplay(fout, "iq %0d %0d", iq_i, iq_q);
-		if (sym_valid) $fdisplay(fout, "sym %0d %0d", sym_i, sym_q);
-		if (bit_valid) $fdisplay(fout, "bit %0d 0", rx_bit);
-		if (wr_en) $fdisplay(fout, "byte %0d 0", wr_data);
+	always @(posedge clk) if (rst_n) begin
+		if (dut.avg_valid) $fdisplay(fout, "avg %0d %0d", dut.avg_i, dut.avg_q);
+		if (dut.det_valid) $fdisplay(fout, "bit %0d 0", dut.det_bit);
 	end
 
+	// uio_out[4] flips for every byte
+	always @(uio_out[4]) if (rst_n) $fdisplay(fout, "byte %0d 0", uo_out);
+
 	initial begin
-		if (!$value$plusargs("in=%s", in_name) || !$value$plusargs("out=%s", out_name)) $fatal(1, "needs +in and +out");
+		if (!$value$plusargs("in=%s", in_name)) $fatal(1, "needs +in");
+		if (!$value$plusargs("out=%s", out_name)) $fatal(1, "needs +out");
 		fin = $fopen(in_name, "r");
 		fout = $fopen(out_name, "w");
-		repeat (2) @(negedge clk);
-		reset = 0;
-		arm = 1;
-		@(negedge clk) arm = 0;
+		repeat (5) @(negedge clk);
+		rst_n = 1;
+		repeat (10) @(negedge clk);
+
+		// One sample every 16 clocks
 		while ($fscanf(fin, "%d", value) == 1) begin
-			while (!in_ready) @(negedge clk);
-			sample = value;
-			in_valid = 1;
-			@(negedge clk) in_valid = 0;
+			ui_in = value;
+			uio_in[0] = 1;
+			repeat (8) @(negedge clk);
+			uio_in[0] = 0;
+			repeat (8) @(negedge clk);
 		end
 		repeat (100) @(negedge clk);
 		$fclose(fout);

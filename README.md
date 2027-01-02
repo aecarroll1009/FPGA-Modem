@@ -183,5 +183,5 @@ IO/                 HEX status, level meter, rate meter, key synchronizers
 VGA/                framebuffer, line drawer, plotter, display_mux
 PC/                 framing, GNU Radio modulator and demodulator
 Model/              bit-accurate Python model of the receive chain
-TinyTapeout/        copy of the receive chain being cut down for a Tiny Tapeout chip
+TinyTapeout/        smaller version of the receive chain for a one-tile Tiny Tapeout chip
 ```

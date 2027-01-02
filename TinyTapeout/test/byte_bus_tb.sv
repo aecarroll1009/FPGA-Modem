@@ -2,24 +2,26 @@
 
 // Byte bus testbench: writes to every address and checks that only the right thing changes
 module byte_bus_tb;
-	logic clk = 0, reset = 1, strobe = 0, sample_ready = 1;
+	logic clk = 0, reset = 1, strobe = 0;
 	logic [2:0] addr = 0;
 	logic [7:0] data = 0;
-	logic sample_valid, arm, test_mode, test_valid, test_bit;
-	logic signed [7:0] sample;
-	logic [23:0] phase_inc;
-	logic [1:0] view;
+	logic take_i, take_q, arm, test_mode, test_valid;
+	logic [11:0] phase_inc;
 
 	byte_bus dut (.*);
 
 	always #5 clk = ~clk;
 
 	// Count the clocks that each of these is high
-	int samples = 0, arms = 0, test_bits = 0;
-	always @(posedge clk) begin
-		if (sample_valid) samples = samples + 1;
-		if (arm && !reset) arms = arms + 1;
+	int i_count = 0, q_count = 0, arms = 0, test_bits = 0;
+	logic last_take_i = 0;
+	always @(posedge clk) if (!reset) begin
+		if (take_i) i_count = i_count + 1;
+		if (take_q) q_count = q_count + 1;
+		if (arm) arms = arms + 1;
 		if (test_valid) test_bits = test_bits + 1;
+		if (take_q !== last_take_i) $fatal(1, "take_q should be high one clock after take_i");
+		last_take_i = take_i;
 	end
 
 	// Starts at a time that does not line up with clk, like the real thing
@@ -28,60 +30,45 @@ module byte_bus_tb;
 		addr = a;
 		data = d;
 		#10 strobe = 1;
-		#30 strobe = 0;
-		#30;
+		#40 strobe = 0;
+		#40;
 	endtask
 
 	initial begin
 		repeat (4) @(posedge clk);
 		@(negedge clk) #1 reset = 0;
 		repeat (5) @(negedge clk);
-		if (phase_inc !== 24'h391111) $fatal(1, "reset: expected phase_inc=391111, got %h", phase_inc);
-		if (arms !== 1) $fatal(1, "reset: expected arm for 1 clock, got %0d", arms);
-		if (view !== 0 || test_mode !== 0) $fatal(1, "reset: expected view=0 test_mode=0, got %0d %b", view, test_mode);
+		if (phase_inc !== 913) $fatal(1, "reset: expected phase_inc=913, got %0d", phase_inc);
+		if (test_mode !== 0) $fatal(1, "reset: expected test_mode=0, got %b", test_mode);
 
-		// a sample is taken right away when the mixer is ready
-		write(0, -100);
-		if (sample !== -100) $fatal(1, "sample: expected -100, got %0d", sample);
-		if (samples !== 1) $fatal(1, "sample: expected valid for 1 clock, got %0d", samples);
+		// a sample
+		write(0, 8'hFF);
+		if (i_count !== 1 || q_count !== 1) $fatal(1, "sample: expected I and Q once, got %0d %0d", i_count, q_count);
 
-		// and it waits when the mixer is busy
-		@(negedge clk) sample_ready = 0;
-		write(0, 55);
-		repeat (20) @(negedge clk);
-		if (sample_valid !== 1 || sample !== 55) $fatal(1, "busy: expected 55 to wait, got %b %0d", sample_valid, sample);
-		@(negedge clk) sample_ready = 1;
-		@(negedge clk);
-		if (sample_valid !== 0) $fatal(1, "busy: sample was not taken");
-
-		// carrier frequency, one byte at a time
+		// carrier frequency
 		write(1, 8'h56);
-		if (phase_inc !== 24'h391156) $fatal(1, "low byte: got %h", phase_inc);
-		write(2, 8'h34);
-		if (phase_inc !== 24'h393456) $fatal(1, "middle byte: got %h", phase_inc);
-		write(3, 8'h12);
-		if (phase_inc !== 24'h123456) $fatal(1, "high byte: got %h", phase_inc);
+		if (phase_inc !== 12'h356) $fatal(1, "low byte: got %h", phase_inc);
+		write(2, 8'hF4);
+		if (phase_inc !== 12'h456) $fatal(1, "high bits: got %h", phase_inc);
 
 		// control
-		write(4, 8'b00001100);
-		if (view !== 2 || test_mode !== 1) $fatal(1, "control: expected view=2 test_mode=1, got %0d %b", view, test_mode);
-		if (arms !== 1) $fatal(1, "control: armed without bit 0");
-		write(4, 8'b00000001);
-		if (view !== 0 || test_mode !== 0) $fatal(1, "control: expected view=0 test_mode=0, got %0d %b", view, test_mode);
-		if (arms !== 2) $fatal(1, "control: expected arm for 1 clock, got %0d", arms - 1);
+		write(3, 8'b00000010);
+		if (test_mode !== 1) $fatal(1, "control: expected test_mode=1, got %b", test_mode);
+		if (arms !== 0) $fatal(1, "control: armed without bit 0");
+		write(3, 8'b00000001);
+		if (test_mode !== 0) $fatal(1, "control: expected test_mode=0, got %b", test_mode);
+		if (arms !== 1) $fatal(1, "control: expected arm for 1 clock, got %0d", arms);
 
-		// test bits
-		write(5, 1);
-		if (test_bit !== 1) $fatal(1, "test bit: expected 1, got %b", test_bit);
-		write(5, 0);
-		if (test_bit !== 0) $fatal(1, "test bit: expected 0, got %b", test_bit);
-		if (test_bits !== 2) $fatal(1, "test bit: expected 2 bits, got %0d", test_bits);
+		// a test bit
+		write(4, 1);
+		if (test_bits !== 1) $fatal(1, "test bit: expected 1 clock, got %0d", test_bits);
 
-		// nothing at 6 and 7
+		// nothing at 5, 6, and 7
+		write(5, 8'hFF);
 		write(6, 8'hFF);
 		write(7, 8'hFF);
-		if (phase_inc !== 24'h123456 || view !== 0 || test_mode !== 0 || arms !== 2 || test_bits !== 2)
-			$fatal(1, "addresses 6 and 7 should do nothing");
+		if (phase_inc !== 12'h456 || test_mode !== 0 || arms !== 1 || test_bits !== 1 || i_count !== 1)
+			$fatal(1, "addresses 5, 6, and 7 should do nothing");
 
 		$display("PASS: byte_bus");
 		$finish;
