@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from modem_model import FPGA, deframe, quantize, receive, transmit
+from modem_model import CHIP, deframe, quantize, receive, transmit
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [*sorted((ROOT / "src").glob("*.sv")), ROOT / "model/rtl_dump_tb.sv"]
@@ -21,7 +21,7 @@ CASES = {
     "clean": dict(level_db=-6),
     "loud, noisy, clipping": dict(level_db=-3, ebn0_db=10),
     "quiet, noisy": dict(level_db=-40, ebn0_db=12),
-    "half a symbol late": dict(level_db=-20, ebn0_db=40, delay=8),   # early and late tie here, so the timing may not settle
+    "half a symbol late": dict(level_db=-20, ebn0_db=40, delay=8),
     "offset, drift, late start": dict(level_db=-12, ebn0_db=14, offset_hz=100, drift_ppm=3000, delay=17),
 }
 
@@ -58,8 +58,8 @@ def main():
 
         def check(item):
             n, (name, channel) = item
-            samples = quantize(transmit(frame_bits(payload), seed=n, **channel), FPGA.in_bits)
-            return name, receive(samples), run_rtl(f"{tmp}/sim", samples, f"{tmp}/{n}")
+            samples = quantize(transmit(frame_bits(payload), seed=n, **channel), CHIP.in_bits)
+            return name, receive(samples, CHIP), run_rtl(f"{tmp}/sim", samples, f"{tmp}/{n}")
 
         with ThreadPoolExecutor(4) as pool:
             for name, m, rtl in pool.map(check, enumerate(CASES.items())):
@@ -70,7 +70,7 @@ def main():
                 data = list(got or b"")
                 want["byte"] = (data, [0] * len(data))
                 bad = [s for s, w in want.items() if not np.array_equal(np.array(rtl.get(s, [])).reshape(-1, 2), np.column_stack(w))]
-                if name == "clean" and got != payload:
+                if name in ("clean", "half a symbol late") and got != payload:
                     bad.append("payload")
                 failed |= bool(bad)
                 sizes = ", ".join(f"{len(w[0])} {s}" for s, w in want.items())

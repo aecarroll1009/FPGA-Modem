@@ -1,10 +1,10 @@
 """Bit-accurate model of the receive chain, with adjustable bit widths.
 
-Every step uses integers, and the same shifts and truncations as the SystemVerilog. FPGA is the
-receiver in this repo, and check_rtl.py compares it with the RTL. Other Configs are candidates
-for the chip, and sweep.py measures their bit error rates.
+Every step uses integers, and the same shifts and truncations as the SystemVerilog. CHIP is the
+RTL in src/, and check_rtl.py compares the two. FPGA is the DE1-SoC version. Other Configs are
+candidates for the chip, and sweep.py measures their bit error rates.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -29,6 +29,7 @@ class Config:
 
 
 FPGA = Config()
+CHIP = replace(FPGA, timing="loudest")
 
 
 def drop_bits(x, n, rnd):
@@ -90,7 +91,10 @@ def early_late(i, q, c, votes=16):
 
 
 def loudest(i, q, c, shift=5):
-    """Averages |I| + |Q| separately for each of the 4 sample positions in a symbol, and keeps the loudest one."""
+    """Averages |I| + |Q| separately for each of the 4 sample positions in a symbol, and keeps the loudest one.
+
+    A tie stays on the same position.
+    """
     loud = drop_bits(np.abs(i) + np.abs(q), c.out + 1 - c.loud_bits, False).tolist()
     average = [0, 0, 0, 0]
     picks, pick = [], 3
@@ -99,7 +103,8 @@ def loudest(i, q, c, shift=5):
         average[position] += v - (average[position] >> shift)
         if n == pick:
             picks.append(n)
-            move = (average.index(max(average)) - position) % 4
+            ahead = average[position:] + average[:position]     # Starting from this position
+            move = ahead.index(max(ahead))
             pick += 4 + (move if move < 3 else -1)
     return np.array(picks)
 

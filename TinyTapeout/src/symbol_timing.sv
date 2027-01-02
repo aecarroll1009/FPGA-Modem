@@ -1,77 +1,65 @@
-// Symbol timing: keeps 1 of every 4 baseband samples, nudging which one it keeps
-// earlier or later so it stays in the middle of each symbol as the timing drifts
+// Symbol timing: keeps 1 of every 4 baseband samples, the one in the middle of each symbol
 //
-// Works like a PLL for the symbol clock: the sample before and after the kept one are compared,
-// whichever is louder wins a vote, and after VOTES more wins on one side the next pick is
-// moved one sample that way by waiting 5 samples instead of 4 (later) or 3 (earlier).
-// VOTES can be at most 31, the size of the vote counter
-module symbol_timing #(parameter VOTES = 16) (clk, reset, in_valid, in_i, in_q, sym_valid, sym_i, sym_q);
+// The sample in the middle of a symbol is the loudest, since the others are averaged across
+// a phase flip. This keeps a running average of the loudness at each of the 4 sample positions,
+// and keeps the sample from the loudest position. When a different position becomes the loudest,
+// the next pick moves to it by waiting 3, 5, or 6 samples instead of 4
+module symbol_timing(clk, reset, in_valid, in_i, in_q, sym_valid, sym_i, sym_q);
 	input logic clk, reset;
 	input logic in_valid; // High for one clock when in_i and in_q are ready, 6 kHz
 	input logic signed [16:0] in_i, in_q; // Baseband IQ from rx_top, 4 samples per symbol
 	output logic sym_valid; // High for one clock when sym_i and sym_q are ready, 1500 Hz
 	output logic signed [16:0] sym_i, sym_q; // One IQ sample per symbol
 
-	logic signed [16:0] on_i, on_q; // Last sample, the one kept when in_i is the late sample
-	logic signed [16:0] early_i, early_q; // Sample before that
-	logic [2:0] cnt; // Samples since the last pick
-	logic [2:0] gap, next_gap; // Samples between picks, 4 normally, 3 or 5 to move
-	logic signed [5:0] vote, next_vote; // Later wins minus earlier wins
-	logic pick; // in_i is the late sample, keep on_i
-	logic signed [34:0] late_pow, early_pow; // I^2 + Q^2 of the late and early samples
-	logic later, earlier; // The late or the early sample is louder
+	logic [16:0] abs_i, abs_q; // Unsigned, so -65536 becomes +65536 without overflowing
+	logic [17:0] loud; // |I| + |Q| of this sample
+	// Average loudness of each position times 32. avg0 is the position of this sample,
+	// avg1 is the position of the next sample, and so on
+	logic [22:0] avg0, avg1, avg2, avg3;
+	logic [22:0] new_avg; // avg0 with this sample added in
+	logic [22:0] best01, best23; // Louder of each pair of positions
+	logic [2:0] skip, next_skip; // Samples to skip before the next pick, 3 normally
+	logic pick; // Keep this sample
 
-	assign pick = in_valid & (cnt == gap - 3'd1);
-	assign late_pow = in_i * in_i + in_q * in_q;
-	assign early_pow = early_i * early_i + early_q * early_q;
-	assign later = late_pow > early_pow;
-	assign earlier = late_pow < early_pow;
+	assign abs_i = in_i[16] ? -in_i : in_i;
+	assign abs_q = in_q[16] ? -in_q : in_q;
+	assign loud = abs_i + abs_q;
+	assign new_avg = avg0 - (avg0 >> 5) + loud;
+	assign pick = in_valid & (skip == 0);
 
-	// Count the vote, and move the next pick once one side has won VOTES times
+	// Find the loudest position, staying on this one if it is a tie
+	assign best01 = (avg1 > new_avg) ? avg1 : new_avg;
+	assign best23 = (avg3 > avg2) ? avg3 : avg2;
 	always_comb begin
-		next_vote = vote;
-		next_gap = 3'd4;
-		if (later) begin
-			if (vote == VOTES - 1) begin
-				next_vote = 0;
-				next_gap = 3'd5;
-			end else
-				next_vote = vote + 6'sd1;
-		end else if (earlier) begin
-			if (vote == -(VOTES - 1)) begin
-				next_vote = 0;
-				next_gap = 3'd3;
-			end else
-				next_vote = vote - 6'sd1;
-		end
+		if (best23 > best01)
+			next_skip = (avg3 > avg2) ? 3'd2 : 3'd5; // One earlier, or two away
+		else
+			next_skip = (avg1 > new_avg) ? 3'd4 : 3'd3; // One later, or stay
 	end
 
 	always_ff @(posedge clk) begin
 		if (reset) begin
-			on_i <= 0;
-			on_q <= 0;
-			early_i <= 0;
-			early_q <= 0;
-			cnt <= 0;
-			gap <= 3'd4;
-			vote <= 0;
+			avg0 <= 0;
+			avg1 <= 0;
+			avg2 <= 0;
+			avg3 <= 0;
+			skip <= 3'd3;
 			sym_valid <= 0;
 			sym_i <= 0;
 			sym_q <= 0;
 		end else begin
 			sym_valid <= pick;
 			if (in_valid) begin
-				early_i <= on_i;
-				early_q <= on_q;
-				on_i <= in_i;
-				on_q <= in_q;
-				cnt <= pick ? 3'd0 : cnt + 3'd1;
+				// Move every position up by one for the next sample
+				avg0 <= avg1;
+				avg1 <= avg2;
+				avg2 <= avg3;
+				avg3 <= new_avg;
+				skip <= pick ? next_skip : skip - 3'd1;
 			end
 			if (pick) begin
-				sym_i <= on_i;
-				sym_q <= on_q;
-				vote <= next_vote;
-				gap <= next_gap;
+				sym_i <= in_i;
+				sym_q <= in_q;
 			end
 		end
 	end
