@@ -13,7 +13,7 @@ module rtl_dump_tb;
 	rx_top rx (.clk, .reset, .phase_inc(24'h391111), .in_valid, .in_ready, .adc_i(sample), .adc_q(16'sd0),
 		.out_valid(rx_valid), .iq_i, .iq_q);
 	symbol_timing st (.clk, .reset, .in_valid(rx_valid), .in_i(iq_i), .in_q(iq_q), .sym_valid, .sym_i, .sym_q);
-	diff_detector det (.clk, .reset, .sym_valid, .sym_i, .sym_q, .bit_valid, .rx_bit, .det_valid(), .det_i(), .det_q());
+	diff_detector det (.clk, .reset, .sym_valid, .sym_i, .sym_q, .bit_valid, .rx_bit);
 	deframer defr (.clk, .reset, .arm, .bit_valid, .rx_bit, .wr_addr(), .wr_data, .wr_en, .length(), .done, .state(), .count());
 
 	always #5 clk = ~clk;
@@ -40,7 +40,7 @@ module rtl_dump_tb;
 			in_valid = 1;
 			@(negedge clk) in_valid = 0;
 		end
-		repeat (40) @(negedge clk);
+		repeat (100) @(negedge clk);
 		$fclose(fout);
 		$finish;
 	end

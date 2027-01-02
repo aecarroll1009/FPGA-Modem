@@ -1,40 +1,62 @@
 // Differential detector: compares each symbol with the one before it,
 // the bit is the sign of I*I' + Q*Q', so no carrier phase lock is needed
-module diff_detector(clk, reset, sym_valid, sym_i, sym_q, bit_valid, rx_bit, det_valid, det_i, det_q);
+//
+// Does both multiplies with one adder, like long multiplication. It goes through the bits of I
+// and Q from the top down: double the sum, then add I' if this bit of I is 1, then add Q' if this
+// bit of Q is 1. The top bit is the sign bit, which counts as negative, so that one subtracts
+module diff_detector(clk, reset, sym_valid, sym_i, sym_q, bit_valid, rx_bit);
 	input logic clk, reset;
 	input logic sym_valid; // High for one clock when sym_i and sym_q are ready
-	input logic signed [16:0] sym_i, sym_q; // One IQ sample per symbol
-	output logic bit_valid; // High for one clock when rx_bit is ready
+	input logic signed [16:0] sym_i, sym_q; // One IQ sample per symbol, held until the next sym_valid
+	output logic bit_valid; // High for one clock when rx_bit is ready, 35 clocks after sym_valid
 	output logic rx_bit; // Detected bit, 1 when the phase flipped, 0 when it did not
-	output logic det_valid; // High for one clock when det_i and det_q are ready, for the display
-	output logic signed [16:0] det_i, det_q; // Detector output for the display
 
 	logic signed [16:0] prev_i, prev_q; // The symbol before this one
-	logic signed [34:0] dot; // I*I' + Q*Q', positive when the phase stayed, negative when it flipped
-	logic signed [34:0] crs; // Q*I' - I*Q', how far the phase turned past 0 or 180 degrees
+	logic busy; // High while going through the bits
+	logic [4:0] n; // Which bit of I and Q is being used, 16 down to 0
+	logic on_q; // Each bit takes two clocks, first I and then Q
+	logic signed [34:0] sum, start, next_sum; // Ends up as I*I' + Q*Q'
+	logic signed [16:0] add; // I', Q', or 0
+	logic last; // Adding the last one
 
-	// Symbol times the previous symbol's conjugate, the same as Differential Phasor in PC/dbpsk_demod.grc
-	assign dot = sym_i * prev_i + sym_q * prev_q;
-	assign crs = sym_q * prev_i - sym_i * prev_q;
+	assign start = on_q ? sum : sum <<< 1;
+	always_comb begin
+		if (on_q)
+			add = sym_q[n] ? prev_q : 17'sd0;
+		else
+			add = sym_i[n] ? prev_i : 17'sd0;
+	end
+	assign next_sum = (n == 16) ? start - add : start + add;
+	assign last = busy & on_q & (n == 0);
 
-	// Outputs are ready the clock after sym_valid. The first symbol after reset is compared
-	// with 0, so its bit means nothing, the deframer is still in the preamble then
+	// The first symbol after reset is compared with 0, so its bit means nothing,
+	// the deframer is still in the preamble then
 	always_ff @(posedge clk) begin
 		if (reset) begin
 			prev_i <= 0;
 			prev_q <= 0;
+			busy <= 0;
+			n <= 0;
+			on_q <= 0;
+			sum <= 0;
 			bit_valid <= 0;
 			rx_bit <= 0;
-			det_valid <= 0;
-			det_i <= 0;
-			det_q <= 0;
 		end else begin
-			bit_valid <= sym_valid;
-			det_valid <= sym_valid;
+			bit_valid <= last;
 			if (sym_valid) begin
-				rx_bit <= dot[34]; // Sign bit, 1 when dot is negative
-				det_i <= dot[34:18]; // Top 17 bits so the display ports never overflow
-				det_q <= crs[34:18];
+				busy <= 1;
+				n <= 5'd16;
+				on_q <= 0;
+				sum <= 0;
+			end else if (busy) begin
+				sum <= next_sum;
+				on_q <= ~on_q;
+				if (on_q)
+					n <= n - 5'd1;
+			end
+			if (last) begin
+				busy <= 0;
+				rx_bit <= next_sum[34]; // Sign bit, 1 when the sum is negative
 				prev_i <= sym_i;
 				prev_q <= sym_q;
 			end
