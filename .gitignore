@@ -30,3 +30,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# LibreLane output
+TinyTapeout/layout/runs/
