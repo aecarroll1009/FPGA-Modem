@@ -4,9 +4,9 @@
 // which is checked against the samples added up the long way
 module cic_decimate_tb;
 	logic clk = 0, reset = 1, in_valid = 0;
-	logic signed [16:0] in_i = 0, in_q = 0;
+	logic signed [11:0] in_i = 0, in_q = 0;
 	logic out_valid;
-	logic signed [16:0] out_i, out_q;
+	logic signed [11:0] out_i, out_q;
 
 	cic_decimate dut (.*);
 
@@ -44,7 +44,7 @@ module cic_decimate_tb;
 			$fatal(1, "expected %0d %0d, got %0d %0d", sum_i >>> 5, sum_q >>> 5, out_i, out_q);
 
 		// the input should be ignored while in_valid is low
-		in_i = 12345;
+		in_i = 1234;
 		repeat ($urandom_range(0, 3)) @(negedge clk);
 	endtask
 
@@ -58,12 +58,12 @@ module cic_decimate_tb;
 
 		// random samples
 		for (int n = 0; n < 4000; n++)
-			send($signed($urandom_range(0, 131071)) - 65536, $signed($urandom_range(0, 131071)) - 65536, n % 8 == 7);
+			send($signed($urandom_range(0, 4095)) - 2048, $signed($urandom_range(0, 4095)) - 2048, n % 8 == 7);
 
 		// biggest and smallest inputs for long enough that the totals wrap around many times
 		for (int n = 0; n < 1000; n++)
-			send(65535, -65536, n % 8 == 7);
-		if (out_i !== 65535 || out_q !== -65536) $fatal(1, "full scale: got %0d %0d", out_i, out_q);
+			send(2047, -2048, n % 8 == 7);
+		if (out_i !== 2047 || out_q !== -2048) $fatal(1, "full scale: got %0d %0d", out_i, out_q);
 
 		@(negedge clk);
 		if (outputs !== 625) $fatal(1, "expected 625 outputs, got %0d", outputs);

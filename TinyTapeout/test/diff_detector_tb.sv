@@ -4,7 +4,7 @@
 // Random symbols are checked against the sign of I*I' + Q*Q' done with a normal multiply
 module diff_detector_tb;
 	logic clk = 0, reset = 1, sym_valid = 0;
-	logic signed [16:0] sym_i = 0, sym_q = 0;
+	logic signed [11:0] sym_i = 0, sym_q = 0;
 	logic bit_valid, rx_bit;
 
 	diff_detector dut (.*);
@@ -30,24 +30,24 @@ module diff_detector_tb;
 			@(negedge clk);
 			clocks = clocks + 1;
 		end
-		if (clocks !== 35) $fatal(1, "%s: expected the bit after 35 clocks, got %0d", name, clocks);
+		if (clocks !== 25) $fatal(1, "%s: expected the bit after 25 clocks, got %0d", name, clocks);
 		if (rx_bit !== expected) $fatal(1, "%s: expected rx_bit=%b, got %b (%0d %0d)", name, expected, rx_bit, i, q);
 	endtask
 
 	// Picks a random number, sometimes the biggest or smallest one
 	function int pick();
 		case ($urandom_range(0, 9))
-			0: return 65535;
-			1: return -65536;
+			0: return 2047;
+			1: return -2048;
 			2: return 0;
-			default: return $signed($urandom_range(0, 131071)) - 65536;
+			default: return $signed($urandom_range(0, 4095)) - 2048;
 		endcase
 	endfunction
 
-	// Stops at the 17-bit max and min
+	// Stops at the 12-bit max and min
 	function int limit(input int x);
-		if (x > 65535) return 65535;
-		if (x < -65536) return -65536;
+		if (x > 2047) return 2047;
+		if (x < -2048) return -2048;
 		return x;
 	endfunction
 
@@ -59,25 +59,25 @@ module diff_detector_tb;
 		if (bit_valid !== 0) $fatal(1, "reset: expected bit_valid=0, got %b", bit_valid);
 		@(negedge clk) reset = 0;
 
-		send(10000, 0, 0, "first");
-		send(10000, 0, 0, "same");
-		send(-10000, 0, 1, "flip");
-		send(-10000, 0, 0, "stay flipped");
+		send(1000, 0, 0, "first");
+		send(1000, 0, 0, "same");
+		send(-1000, 0, 1, "flip");
+		send(-1000, 0, 0, "stay flipped");
 
 		// no valid symbol, so no bit
 		repeat (200) @(negedge clk);
 		if (bits !== 4) $fatal(1, "gap: expected 4 bits, got %0d", bits);
 
-		send(-9000, -4000, 0, "small turn");
-		send(10000, 0, 1, "flip and turn");
-		send(0, 10000, 0, "quarter turn");
-		send(0, -10000, 1, "Q flip");
-		send(-65536, -65536, 0, "max");
-		send(-65536, -65536, 0, "max again");
-		send(65535, 65535, 1, "max flip");
+		send(-900, -400, 0, "small turn");
+		send(1000, 0, 1, "flip and turn");
+		send(0, 1000, 0, "quarter turn");
+		send(0, -1000, 1, "Q flip");
+		send(-2048, -2048, 0, "max");
+		send(-2048, -2048, 0, "max again");
+		send(2047, 2047, 1, "max flip");
 
-		last_i = 65535;
-		last_q = 65535;
+		last_i = 2047;
+		last_q = 2047;
 		for (int k = 0; k < 5000; k++) begin
 			if (k % 2) begin
 				// close to a quarter turn, so the sign comes down to the lowest bits

@@ -2,7 +2,6 @@
 # Runs the chip's testbenches with Icarus Verilog
 #   ./run_tb.sh            runs all of them
 #   ./run_tb.sh deframer   runs just deframer_tb
-# Icarus prints "sorry: constant selects" for cordic_core, which is harmless
 
 cd "$(dirname "$0")" || exit 1
 

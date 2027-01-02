@@ -4,7 +4,7 @@ Every step uses integers, and drops the same bits as the SystemVerilog, so the n
 CHIP is the RTL in src/, and check_rtl.py compares the two. FPGA is the DE1-SoC version.
 sweep.py tries other widths and measures their bit error rates.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -30,7 +30,7 @@ class Config:
 
 
 FPGA = Config()
-CHIP = replace(FPGA, timing="loudest")
+CHIP = Config(in_bits=8, cordic=12, steps=8, angle=12, mix=12, out=12, timing="loudest", loud_bits=13)
 
 
 def drop_bits(x, n, rounding=False):

@@ -4,9 +4,9 @@
 // so the module should keep the loudest one, and follow it when it moves
 module symbol_timing_tb;
 	logic clk = 0, reset = 1, in_valid = 0;
-	logic signed [16:0] in_i = 0, in_q = 0;
+	logic signed [11:0] in_i = 0, in_q = 0;
 	logic sym_valid;
-	logic signed [16:0] sym_i, sym_q;
+	logic signed [11:0] sym_i, sym_q;
 
 	symbol_timing dut (.*);
 
@@ -25,7 +25,7 @@ module symbol_timing_tb;
 		if (!reset && in_valid) n = n + 1;
 	always_comb begin
 		if (tie) in_i = 500;
-		else if (offset == 0) in_i = full ? -65536 : 1000;
+		else if (offset == 0) in_i = full ? -2048 : 1000;
 		else if (offset == 2) in_i = 200;
 		else in_i = 600;
 		in_q = full ? in_i : -in_i;
@@ -80,7 +80,7 @@ module symbol_timing_tb;
 		// the most negative input has to count as loud, not wrap around
 		@(negedge clk) #1 full = 1;
 		repeat (150) @(posedge clk); #1;
-		if (sym_i !== -65536) $fatal(1, "full scale: expected sym_i=-65536, got %0d", sym_i);
+		if (sym_i !== -2048) $fatal(1, "full scale: expected sym_i=-2048, got %0d", sym_i);
 
 		$display("PASS: symbol_timing");
 		$finish;

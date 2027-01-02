@@ -4,13 +4,13 @@
 module rtl_dump_tb;
 	logic clk = 0, reset = 1, arm = 0, in_valid = 0;
 	logic in_ready, rx_valid, sym_valid, bit_valid, rx_bit, wr_en, done;
-	logic signed [15:0] sample = 0;
-	logic signed [16:0] iq_i, iq_q, sym_i, sym_q;
+	logic signed [7:0] sample = 0;
+	logic signed [11:0] iq_i, iq_q, sym_i, sym_q;
 	logic [7:0] wr_data;
 	integer fin, fout, value;
 	string in_name, out_name;
 
-	rx_top rx (.clk, .reset, .phase_inc(24'h391111), .in_valid, .in_ready, .adc_i(sample), .adc_q(16'sd0),
+	rx_top rx (.clk, .reset, .phase_inc(24'h391111), .in_valid, .in_ready, .sample,
 		.out_valid(rx_valid), .iq_i, .iq_q);
 	symbol_timing st (.clk, .reset, .in_valid(rx_valid), .in_i(iq_i), .in_q(iq_q), .sym_valid, .sym_i, .sym_q);
 	diff_detector det (.clk, .reset, .sym_valid, .sym_i, .sym_q, .bit_valid, .rx_bit);

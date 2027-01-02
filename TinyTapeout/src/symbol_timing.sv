@@ -7,22 +7,22 @@
 module symbol_timing(clk, reset, in_valid, in_i, in_q, sym_valid, sym_i, sym_q);
 	input logic clk, reset;
 	input logic in_valid; // High for one clock when in_i and in_q are ready, 6 kHz
-	input logic signed [16:0] in_i, in_q; // Baseband IQ from rx_top, 4 samples per symbol
+	input logic signed [11:0] in_i, in_q; // Baseband IQ from rx_top, 4 samples per symbol
 	output logic sym_valid; // High for one clock when sym_i and sym_q are ready, 1500 Hz
-	output logic signed [16:0] sym_i, sym_q; // One IQ sample per symbol
+	output logic signed [11:0] sym_i, sym_q; // One IQ sample per symbol
 
-	logic [16:0] abs_i, abs_q; // Unsigned, so -65536 becomes +65536 without overflowing
-	logic [17:0] loud; // |I| + |Q| of this sample
+	logic [11:0] abs_i, abs_q; // Unsigned, so -2048 becomes +2048 without overflowing
+	logic [12:0] loud; // |I| + |Q| of this sample
 	// Average loudness of each position times 32. avg0 is the position of this sample,
 	// avg1 is the position of the next sample, and so on
-	logic [22:0] avg0, avg1, avg2, avg3;
-	logic [22:0] new_avg; // avg0 with this sample added in
-	logic [22:0] best01, best23; // Louder of each pair of positions
+	logic [17:0] avg0, avg1, avg2, avg3;
+	logic [17:0] new_avg; // avg0 with this sample added in
+	logic [17:0] best01, best23; // Louder of each pair of positions
 	logic [2:0] skip, next_skip; // Samples to skip before the next pick, 3 normally
 	logic pick; // Keep this sample
 
-	assign abs_i = in_i[16] ? -in_i : in_i;
-	assign abs_q = in_q[16] ? -in_q : in_q;
+	assign abs_i = in_i[11] ? -in_i : in_i;
+	assign abs_q = in_q[11] ? -in_q : in_q;
 	assign loud = abs_i + abs_q;
 	assign new_avg = avg0 - (avg0 >> 5) + loud;
 	assign pick = in_valid & (skip == 0);

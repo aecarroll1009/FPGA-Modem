@@ -3,17 +3,17 @@
 //
 // Keeps a running total of every sample. The sum of the last 32 is the total now minus the total
 // 32 samples ago, so it only has to save the total every 8 samples, and not the samples themselves.
-// The totals wrap around, but the difference is still right since it always fits in 22 bits
+// The totals wrap around, but the difference is still right since it always fits in 17 bits
 module cic_decimate(clk, reset, in_valid, in_i, in_q, out_valid, out_i, out_q);
 	input logic clk, reset, in_valid;
-	input logic signed [16:0] in_i, in_q;
+	input logic signed [11:0] in_i, in_q;
 	output logic out_valid; // High for one clock when out_i and out_q are ready
-	output logic signed [16:0] out_i, out_q;
-	logic signed [21:0] total_i, total_q; // Sum of every sample so far
-	logic signed [21:0] new_i, new_q; // Totals with this sample added in
-	logic signed [21:0] old_i [0:3]; // Totals from 8, 16, 24, and 32 samples ago
-	logic signed [21:0] old_q [0:3];
-	logic signed [21:0] sum_i, sum_q; // Sum of the last 32 samples
+	output logic signed [11:0] out_i, out_q;
+	logic signed [16:0] total_i, total_q; // Sum of every sample so far
+	logic signed [16:0] new_i, new_q; // Totals with this sample added in
+	logic signed [16:0] old_i [0:3]; // Totals from 8, 16, 24, and 32 samples ago
+	logic signed [16:0] old_q [0:3];
+	logic signed [16:0] sum_i, sum_q; // Sum of the last 32 samples
 	logic [2:0] count; // Counts samples 0 to 7, then wraps
 
 	assign new_i = total_i + in_i;
@@ -38,8 +38,8 @@ module cic_decimate(clk, reset, in_valid, in_i, in_q, out_valid, out_i, out_q);
 			if (count == 7) begin
 				// Divide the sums by 32 to get the averages
 				out_valid <= 1;
-				out_i <= sum_i[21:5];
-				out_q <= sum_q[21:5];
+				out_i <= sum_i[16:5];
+				out_q <= sum_q[16:5];
 				old_i[0] <= new_i;
 				old_q[0] <= new_q;
 				for (int k = 1; k < 4; k++) begin
