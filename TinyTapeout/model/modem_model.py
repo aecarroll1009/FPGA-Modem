@@ -65,7 +65,7 @@ def mixer(samples, c, phase_inc=PHASE_INC):
 
 
 def average(x, c):
-    """FIR_filter and decimate: 32-sample average, keeping every 8th. A CIC gives the same numbers."""
+    """cic_decimate: 32-sample average, keeping every 8th."""
     sums = x[:len(x) // 8 * 8].reshape(-1, 8).sum(axis=1, dtype=np.int32)
     total = sums.copy()
     for k in range(1, 4):
