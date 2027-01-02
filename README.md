@@ -144,6 +144,18 @@ level meter, and the samples played out Line Out. Run it in ModelSim:
 vsim -do DE1_SoC.do
 ```
 
+### Bit-accurate model
+
+`Model/modem_model.py` is a Python copy of the receive chain with adjustable bit widths, used to
+choose the widths for a Tiny Tapeout version. It needs numpy.
+
+```
+cd Model
+python check_rtl.py       # checks it gives the same numbers as the RTL, needs Icarus Verilog
+python sweep.py           # bit error rates of the chip candidates
+python sweep.py widths    # the effect of each width on its own
+```
+
 ## Resources
 
 Quartus Prime Lite 17.0, Cyclone V 5CSEMA5F31C6, slow 1100 mV 85 C model:
@@ -170,4 +182,5 @@ Memory/             payload RAM and its port mux
 IO/                 HEX status, level meter, rate meter, key synchronizers
 VGA/                framebuffer, line drawer, plotter, display_mux
 PC/                 framing, GNU Radio modulator and demodulator
+Model/              bit-accurate Python model of the receive chain
 ```
